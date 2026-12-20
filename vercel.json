@@ -8,6 +8,9 @@
     },
     "api/matches.js": {
       "includeFiles": "data/**"
+    },
+    "api/players.js": {
+      "includeFiles": "data/**"
     }
   }
 }

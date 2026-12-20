@@ -16,18 +16,16 @@ API:
 Database:
   supabase_schema.sql
 
-Admin password expected by frontend:
-  @@098
-
 Vercel environment variables:
   SUPABASE_URL
   SUPABASE_SERVICE_ROLE_KEY
-  ADMIN_PASSWORD=@@098
+  ADMIN_PASSWORD=<set a secure password in Vercel>
+  ADMIN_SESSION_SECRET=<set a separate random signing secret in Vercel>
 
 Important:
-- Run supabase_schema.sql in Supabase SQL Editor.
+- Run supabase_schema.sql and player_records_schema.sql in Supabase SQL Editor.
 - Deploy the NICT-main folder as the Vercel project root.
-- The service-role key must remain server-side only.
+- The service-role key and admin credentials must remain server-side only.
 - Live replay uses the shared match started_at timestamp.
 - Replay timing: 20 seconds per delivery, 60 seconds after each completed over,
   and 15 minutes between innings where applicable.

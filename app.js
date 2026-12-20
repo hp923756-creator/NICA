@@ -6,6 +6,16 @@ let OVER_BREAK_SECONDS=60;
 let app=document.getElementById("app");
 const CLOUD_API="/api/matches";
 let CLOUD_MATCHES=[];
+let MANAGED_PLAYERS=[];
+let MANAGED_RANKINGS=[];
+let publicRankingFormat="Test";
+let publicRankingCategory="batting";
+let adminSection="dashboard";
+let managedFormat="Test";
+let selectedManagedId="";
+let rankingAdminFormat="Test";
+let rankingAdminCategory="batting";
+let editingRankingPlayerId="";
 async function cloudMatches(){
   try{
     const r=await fetch(CLOUD_API,{method:"GET",cache:"no-store"});
@@ -36,14 +46,12 @@ async function cloudMatches(){
   }
 }
 async function adminCloud(method,body,id=""){
-  const password=sessionStorage.getItem("nict_admin_password")||"";
   const url=id?`${CLOUD_API}?id=${encodeURIComponent(id)}`:CLOUD_API;
 
   const options={
     method,
     headers:{
-      "Content-Type":"application/json",
-      "x-admin-password":password
+      "Content-Type":"application/json"
     }
   };
 
@@ -130,7 +138,10 @@ Object.assign(window,{navigate,openMenu,closeMenu});
 function head(title,sub=""){return `<div class="page-head"><div><h1>${esc(title)}</h1>${sub?`<div class="muted">${esc(sub)}</div>`:""}</div></div>`}
 function table(h,rows){return `<div class="table-wrap"><table class="table"><thead><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`}
 function player(name){currentPlayer=name;view="player";render()}
-function playerLink(name){return `<a href="#" onclick="player('${esc(name)}');return false">${esc(name)}</a>`}
+function playerLink(name){
+ const argument=JSON.stringify(String(name??"")).replace(/</g,"\\u003c");
+ return `<a href="#" onclick="player(${esc(argument)});return false">${esc(name)}</a>`;
+}
 
 async function loadData(){
  const names=["players_format","career_records","ratings","batting_rankings","bowling_rankings","catches","teams","squads","opponent_records","live_matches"];
@@ -141,6 +152,14 @@ async function loadData(){
  const savedFormats=JSON.parse(localStorage.getItem("nict_players_format")||"null");
  if(savedCareer)DATA.career_records=savedCareer;
  if(savedFormats)DATA.players_format=savedFormats;
+ try{
+   const [players,rankings]=await Promise.all([
+     fetch("/api/players",{cache:"no-store"}).then(response=>response.ok?response.json():[]),
+     fetch("/api/rankings",{cache:"no-store"}).then(response=>response.ok?response.json():{rankings:[]})
+   ]);
+   if(Array.isArray(players))MANAGED_PLAYERS=players;
+   if(Array.isArray(rankings.rankings))MANAGED_RANKINGS=rankings.rankings;
+ }catch(error){console.warn("Managed records unavailable:",error)}
  loadSavedPerformance();
  try{
    const cloud=await cloudMatches();
@@ -149,6 +168,18 @@ async function loadData(){
      localStorage.setItem("nict_uploaded_matches",JSON.stringify(cloud));
    }
  }catch(e){console.warn("Cloud initial load failed",e)}
+ try{
+   const response=await fetch("/api/stats",{cache:"no-store"});
+   if(response.ok){
+     const snapshot=await response.json();
+     if(snapshot.career_records)DATA.career_records=snapshot.career_records;
+     if(snapshot.players_format)DATA.players_format=snapshot.players_format;
+     if(snapshot.batting_rankings)DATA.batting_rankings=snapshot.batting_rankings;
+     if(snapshot.bowling_rankings)DATA.bowling_rankings=snapshot.bowling_rankings;
+     if(snapshot.ratings)DATA.ratings=snapshot.ratings;
+     if(snapshot.opponent_records)DATA.opponent_records=snapshot.opponent_records;
+   }
+ }catch(error){console.warn("Automatic statistics snapshot unavailable:",error)}
  selectSharedMatchFromURL();
  startCloudPolling();
  render();
@@ -184,7 +215,7 @@ function render(){
   selectSharedMatchFromURL();
  if(view==="home")return home(); if(view==="live")return live(); if(view==="matches")return matches();
  if(view==="teams")return teamsPage(); if(view==="players")return playersPage(); if(view==="player")return playerPage();
- if(view==="rankings"||view==="playerRankings")return battingRankings();
+ if(view==="rankings"||view==="playerRankings")return publicRankings();
  if(view==="batRankings")return battingRankings(); if(view==="bowlRankings")return bowlingRankings(); if(view==="allRoundRankings")return allRoundRankings();
  if(view==="records")return records(); if(view==="careerRecords")return careerRecords(); if(view==="centuryRecords")return leader("hundreds","Most Centuries");
  if(view==="fiftyRecords")return leader("fifty_plus","Most 50+ Scores"); if(view==="sixRecords")return leader("sixes","Most Sixes");
@@ -201,7 +232,7 @@ function home(){
   <div class="card"><h3>Teams</h3><div class="big">${DATA.teams.length}</div><span class="muted">GCET · GLB · ABES · JSS · KCC</span></div>
   <div class="card"><h3>Formats</h3><div class="big">3</div><span class="muted">Test · ODI · T20</span></div>
  </div>
- <div class="section">${m?matchHero(m):`<div class="card empty">No match feed loaded.</div>`}</div>
+ <div class="section">${m?matchHero(m):`<div class="card empty">No live match</div>`}</div>
  <div class="section"><h2>Quick access</h2><div class="tabs"><button onclick="navigate('batRankings')">Batsman Rankings</button><button onclick="navigate('bowlRankings')">Bowling Rankings</button><button onclick="navigate('careerRecords')">Career Records</button><button onclick="navigate('centuryRecords')">Most Centuries</button><button onclick="navigate('fiftyRecords')">Most 50+ Scores</button></div></div>`;
 }
 function matchHero(m){
@@ -947,19 +978,49 @@ function calculatedTeamRecords(){
 }
 function teamsPage(){const rows=calculatedTeamRecords().map(t=>`<tr><td><b>${esc(t.short_team)}</b></td><td>${t.matches}</td><td>${t.wins}</td><td>${t.losses}</td><td>${t.no_results}</td><td>${t.win_percentage}%</td></tr>`);app.innerHTML=head("Teams","Shared records update automatically after a match finishes")+table(["Team","Matches","Wins","Losses","NR","Win %"],rows)}
 function playersPage(){const rows=mergedCareerRecords().map(p=>`<tr><td>${playerLink(p.name)}</td><td>${p.team}</td><td>${esc(p.role)}</td><td>${fmt(p.runs)}</td><td>${p.average}</td><td>${p.hundreds}</td><td>${p.fifty_plus}</td><td>${p.wickets}</td><td>${p.catches}</td></tr>`);app.innerHTML=head("Players","100-player tournament database")+`<input id="ps" class="input search" placeholder="Search player or team">`+table(["Player","Team","Role","Runs","Avg","100s","50+","Wkts","Catches"],rows);document.getElementById("ps").oninput=e=>{let q=e.target.value.toLowerCase();document.querySelectorAll(".table tbody tr").forEach(r=>r.style.display=r.innerText.toLowerCase().includes(q)?"":"none")}}
+function setPublicPlayerFormat(format){selectedPublicPlayerFormat=format;playerPage()}
+let selectedPublicPlayerFormat="Test";
+function formatStatsForPlayer(player,format){
+ if(player?.manual_formats?.includes(format))return player.records?.[format]||emptyManagedStats();
+ const legacyFormat=format==="T20I"?"T20":format;
+ const legacy=(DATA.players_format||[]).find(row=>row.name===player?.name&&careerFormat(row.format)===legacyFormat);
+ if(!legacy)return player?.records?.[format]||emptyManagedStats();
+ return {
+   ...emptyManagedStats(),
+   matches:Number(legacy.matches||0),innings:Number(legacy.innings||0),runs:Number(legacy.runs||0),
+   highest_score:Number.parseInt(legacy.high_score??legacy.highest_score??0,10)||0,
+   batting_average:Number(legacy.average||legacy.batting_average||0),strike_rate:Number(legacy.strike_rate||0),
+   hundreds:Number(legacy.hundreds||0),fifties:Number(legacy.fifties??legacy.fifty_plus??0),fours:Number(legacy.fours||0),sixes:Number(legacy.sixes||0),
+   bowling_matches:Number(legacy.bowling_matches||legacy.matches||0),bowling_innings:Number(legacy.bowling_innings||0),wickets:Number(legacy.wickets||0),
+   best_bowling:legacy.best_bowling||"—",bowling_average:Number(legacy.bowling_average||0),
+   economy_rate:Number(legacy.economy||legacy.economy_rate||0),bowling_strike_rate:Number(legacy.bowling_strike_rate||0),
+   catches:Number(legacy.catches||0),stumpings:Number(legacy.stumpings||0),run_outs:Number(legacy.runouts??legacy.run_outs??0)
+ };
+}
 function playerPage(){
  const p=mergedCareerRecords().find(x=>x.name===currentPlayer);
  if(!p)return playersPage();
- const fs=DATA.players_format.filter(x=>x.name===p.name);
- const rows=fs.map(x=>`<tr><td>${x.format}</td><td>${x.matches}</td><td>${x.innings}</td><td><b>${fmt(x.runs)}</b></td><td>${x.average}</td><td>${x.hundreds}</td><td>${x.fifty_plus}</td><td>${x.fours}</td><td>${x.sixes}</td><td>${x.strike_rate}</td><td>${x.wickets}</td></tr>`);
- app.innerHTML=head(p.name,`${p.team} · ${p.role} · ${p.batting_style} · ${p.bowling_style}`)+
+ const managed=MANAGED_PLAYERS.find(x=>x.name===p.name)||{name:p.name,records:{}};
+ const fmtStats=formatStatsForPlayer(managed,selectedPublicPlayerFormat);
+ const image=managed?.image?`<img class="player-profile-image" src="${esc(managed.image)}" alt="${esc(p.name)}">`:"";
+ app.innerHTML=head(p.name,`${p.team} · ${p.role} · ${managed?.country||"India"}`)+image+
  `<div class="grid">
    <div class="card"><h3>Career Runs</h3><div class="big">${fmt(p.runs)}</div></div>
    <div class="card"><h3>Career Average</h3><div class="big">${p.average}</div></div>
    <div class="card"><h3>100s</h3><div class="big">${p.hundreds}</div></div>
    <div class="card"><h3>50+ Scores</h3><div class="big">${p.fifty_plus}</div></div>
  </div>
- <div class="section"><h2>Career by format</h2>${table(["Format","Mat","Inn","Runs","Avg","100s","50+","4s","6s","SR","Wkts"],rows)}</div>
+ <div class="section"><h2>${esc(selectedPublicPlayerFormat)} Records</h2>
+ <div class="tabs format-tabs">${["Test","ODI","T20I"].map(format=>`<button class="btn ${format===selectedPublicPlayerFormat?"":"secondary"}" onclick="setPublicPlayerFormat('${format}')">${format}</button>`).join("")}</div>
+ ${table(["Statistic","Value"],[
+   ["Matches",fmtStats.matches],["Innings",fmtStats.innings],["Runs",fmtStats.runs],["Highest Score",fmtStats.highest_score],
+   ["Batting Average",fmtStats.batting_average],["Strike Rate",fmtStats.strike_rate],["Hundreds",fmtStats.hundreds],
+   ["Fifties",fmtStats.fifties],["Fours",fmtStats.fours],["Sixes",fmtStats.sixes],
+   ["Bowling Matches",fmtStats.bowling_matches],["Bowling Innings",fmtStats.bowling_innings],["Wickets",fmtStats.wickets],["Best Bowling",fmtStats.best_bowling],
+   ["Bowling Average",fmtStats.bowling_average],["Economy Rate",fmtStats.economy_rate],["Bowling Strike Rate",fmtStats.bowling_strike_rate],
+   ["Five-wicket Hauls",fmtStats.five_wicket_hauls],["Ten-wicket Hauls",fmtStats.ten_wicket_hauls],
+   ["Catches",fmtStats.catches],["Stumpings",fmtStats.stumpings],["Run Outs",fmtStats.run_outs]
+ ].map(([label,value])=>`<tr><td>${esc(label)}</td><td><b>${esc(value??0)}</b></td></tr>`))}</div>
  <div class="section"><h2>Individual records</h2><div class="record-grid">
    <div class="card">${record("Highest Score",p.highest)}${record("Fours",p.fours)}${record("Sixes",p.sixes)}${record("Wickets",p.wickets)}</div>
    <div class="card">${record("Catches",p.catches)}${record("Stumpings",p.stumpings)}${record("Run-outs",p.runouts)}${record("Matches",p.matches)}</div>
@@ -973,6 +1034,29 @@ function updateRankingFormat(){rankingFormat=document.getElementById("rankingFor
 function battingRankings(){const arr=DATA.batting_rankings.filter(x=>x.format===rankingFormat).sort((a,b)=>Number(b.rating)-Number(a.rating)||a.player.localeCompare(b.player));app.innerHTML=head("Batsman Rankings","Format-specific batting rating")+formatPicker()+table(["Rank","Player","Team","Format","Rating"],arr.map((x,i)=>`<tr><td>${i+1}</td><td>${playerLink(x.player)}</td><td>${x.short_team}</td><td>${x.format}</td><td>${x.rating}</td></tr>`));document.getElementById("rankingFormat").value=rankingFormat;document.getElementById("rankingFormat").onchange=updateRankingFormat}
 function bowlingRankings(){const arr=DATA.bowling_rankings.filter(x=>x.format===rankingFormat);app.innerHTML=head("Bowling Rankings","Format-specific bowling rating")+formatPicker()+table(["Rank","Player","Team","Format","Rating"],rankingRows(arr));document.getElementById("rankingFormat").value=rankingFormat;document.getElementById("rankingFormat").onchange=updateRankingFormat}
 function allRoundRankings(){const arr=DATA.ratings.filter(x=>x.format===rankingFormat).map(x=>({...x,overall:(Number(x.batting_rating)+Number(x.bowling_rating))/2})).sort((a,b)=>b.overall-a.overall||a.player.localeCompare(b.player));app.innerHTML=head("All-Rounder Rankings","Combined batting + bowling rating")+formatPicker()+table(["Rank","Player","Team","Format","Overall"],arr.map((x,i)=>`<tr><td>${i+1}</td><td>${playerLink(x.player)}</td><td>${x.short_team}</td><td>${x.format}</td><td>${x.overall.toFixed(1)}</td></tr>`));document.getElementById("rankingFormat").value=rankingFormat;document.getElementById("rankingFormat").onchange=updateRankingFormat}
+function setPublicRankingFormat(format){publicRankingFormat=format;publicRankings()}
+function setPublicRankingCategory(category){publicRankingCategory=category;publicRankings()}
+function publicRankings(){
+ const tabs=(items,current,handler)=>`<div class="tabs ranking-tabs">${items.map(([key,label])=>`<button class="btn ${key===current?"":"secondary"}" onclick="${handler}('${key}')">${label}</button>`).join("")}</div>`;
+ const rows=MANAGED_RANKINGS.filter(row=>row.format===publicRankingFormat&&row.category===publicRankingCategory)
+   .sort((a,b)=>Number(a.position)-Number(b.position));
+ const categoryRows=rows.map((entry,index)=>{
+   const stats=publicRankingCategory==="batting"
+     ? `${fmt(entry.runs)} runs · Avg ${entry.average} · SR ${entry.strike_rate}`
+     : publicRankingCategory==="bowling"
+       ? `${fmt(entry.wickets)} wkts · Avg ${entry.bowling_average} · Econ ${entry.economy_rate}`
+       : `Runs ${fmt(entry.runs)} · Bat Avg ${entry.batting_average} · Bowl Avg ${entry.bowling_average} · ${fmt(entry.wickets)} wkts`;
+   return `<tr><td><b>${entry.position||index+1}</b></td><td>${playerLink(entry.player?.name||"")}</td><td>${fmt(entry.rating_points)}</td><td>${fmt(entry.matches||0)}</td><td>${esc(stats)}</td></tr>`;
+ });
+ const hasRankings=MANAGED_RANKINGS.length>0;
+ const latest=MANAGED_RANKINGS.map(row=>row.updated_at).filter(Boolean).sort().at(-1);
+ app.innerHTML=head("Player Rankings",latest?`Latest update: ${new Date(latest).toLocaleDateString()}`:"Format-wise player rankings")+
+   tabs([["Test","TEST"],["ODI","ODI"],["T20I","T20I"]],publicRankingFormat,"setPublicRankingFormat")+
+   tabs([["batting","BATTING"],["bowling","BOWLING"],["all-rounder","ALL-ROUNDERS"]],publicRankingCategory,"setPublicRankingCategory")+
+   (hasRankings?table(["Rank","Player","Rating","Matches","Main Statistics"],categoryRows):
+     `<div class="notice">No format-wise rankings have been published yet. Existing lists remain available below.</div>
+      <div class="tabs"><button class="btn" onclick="navigate('batRankings')">Legacy batting rankings</button><button class="btn secondary" onclick="navigate('bowlRankings')">Legacy bowling rankings</button><button class="btn secondary" onclick="navigate('allRoundRankings')">Legacy all-round rankings</button></div>`);
+}
 function recordFormatPicker(){return `<label class="format-picker">Format <select id="recordFormat" class="input"><option>T20</option><option>ODI</option><option>Test</option></select></label>`}
 function updateRecordFormat(){recordFormat=document.getElementById("recordFormat").value;render()}
 function leader(field,title){const formatField=field==="fifty_plus"?"fifties":field,arr=DATA.players_format.filter(x=>careerFormat(x.format)===recordFormat).sort((a,b)=>Number(b[formatField])-Number(a[formatField])||a.name.localeCompare(b.name));app.innerHTML=head(title,"Format-specific leaderboard")+recordFormatPicker()+table(["Rank","Player","Team","Format",title.replace("Most ","")],arr.map((x,i)=>`<tr><td>${i+1}</td><td>${playerLink(x.name)}</td><td>${x.short_team}</td><td>${x.format}</td><td>${x[formatField]}</td></tr>`));document.getElementById("recordFormat").value=recordFormat;document.getElementById("recordFormat").onchange=updateRecordFormat}
@@ -1179,14 +1263,85 @@ function loadSavedPerformance(){
 }
 
 function mergedCareerRecords(){
-  return (DATA.career_records||[]).map(x=>JSON.parse(JSON.stringify(x)));
+  if(!MANAGED_PLAYERS.length)return (DATA.career_records||[]).map(x=>JSON.parse(JSON.stringify(x)));
+  return MANAGED_PLAYERS.map(player=>{
+    const records=["Test","ODI","T20I"].map(format=>formatStatsForPlayer(player,format));
+    const sum=field=>records.reduce((total,row)=>total+Number(row[field]||0),0);
+    const highest=Math.max(0,...records.map(row=>Number(row.highest_score||0)));
+    const base=(DATA.career_records||[]).find(row=>row.name===player.name)||{};
+    const runs=sum("runs"), innings=sum("innings");
+    const fifties=sum("fifties"), hundreds=sum("hundreds");
+    return {
+      ...base,
+      name:player.name,
+      team:player.team,
+      short_team:player.team,
+      role:player.role,
+      image:player.image,
+      matches:sum("matches"),
+      innings,
+      runs,
+      average:innings?Number((runs/innings).toFixed(2)):0,
+      highest,
+      hundreds,
+      fifties,
+      fifty_plus:fifties+hundreds,
+      fours:sum("fours"),
+      sixes:sum("sixes"),
+      wickets:sum("wickets"),
+      catches:sum("catches"),
+      stumpings:sum("stumpings"),
+      runouts:sum("run_outs")
+    };
+  });
 }
 
 function admin(){
  if(sessionStorage.getItem("nict_admin")==="true")return adminPanel();
- app.innerHTML=`<div class="admin-lock card"><h1>🔒 Admin</h1><p class="muted">Enter the tournament admin password.</p><input id="adminPass" class="input" type="password" placeholder="Password"><button class="btn" onclick="unlock()">Unlock Admin</button><p id="adminMsg" class="muted"></p></div>`;
+ app.innerHTML=`<div class="admin-lock card"><h1>🔒 Admin</h1><p class="muted">Checking secure admin session...</p></div>`;
+ fetch("/api/admin-auth",{cache:"no-store"}).then(async response=>{
+   if(!response.ok)throw new Error(`Admin API returned HTTP ${response.status}`);
+   return response.json();
+ }).then(data=>{
+   if(data.authenticated){sessionStorage.setItem("nict_admin","true");adminPanel()}
+   else renderAdminLogin();
+ }).catch(error=>{
+   console.error("Admin session check failed:",error);
+   renderAdminLogin("Admin API is unavailable here. Open the Vercel site or run `vercel dev` with ADMIN_PASSWORD configured.");
+ });
 }
-function unlock(){const p=document.getElementById("adminPass").value;if(p==="@@098"){sessionStorage.setItem("nict_admin","true");sessionStorage.setItem("nict_admin_password",p);adminPanel()}else document.getElementById("adminMsg").textContent="Incorrect password."}
+function renderAdminLogin(message=""){
+ app.innerHTML=`<div class="admin-lock card"><h1>🔒 Admin</h1><p class="muted">Enter the administrator password.</p>
+ <form onsubmit="unlock();return false"><input id="adminPass" class="input" type="password" autocomplete="current-password" placeholder="Password" required>
+ <button class="btn" type="submit">Sign in</button></form><p id="adminMsg" class="muted">${esc(message)}</p></div>`;
+}
+async function unlock(){
+ const input=document.getElementById("adminPass"),message=document.getElementById("adminMsg");
+ if(!input)return;
+ try{
+   const response=await fetch("/api/admin-auth",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password:input.value})});
+   const raw=await response.text();
+   let data={};
+   try{data=raw?JSON.parse(raw):{}}catch{}
+   if(!response.ok){
+     const message=response.status===404
+       ?"Admin API is unavailable here. Open the Vercel site or run `vercel dev`."
+       :response.status===401
+         ?"Login failed. Check the password and the server-side ADMIN_PASSWORD setting."
+         :data.error||`Admin login failed (HTTP ${response.status}).`;
+     throw new Error(message);
+   }
+   sessionStorage.setItem("nict_admin","true");
+   adminSection="dashboard";
+   adminPanel();
+ }catch(error){if(message)message.textContent=error.message}
+}
+async function lockAdmin(){
+ try{await fetch("/api/admin-auth",{method:"DELETE"})}
+ catch(error){console.error("Admin logout failed:",error)}
+ sessionStorage.removeItem("nict_admin");
+ admin();
+}
 
 function isMatchFinished(m){
   if(!m)return false;
@@ -1237,37 +1392,286 @@ function isMatchFinished(m){
 }
 
 function adminPanel(){
-  app.innerHTML=head(
-    "Admin",
-    "Match controls and player-stat approval"
-  )+
-  `<div class="notice">
-    Upload a new match JSON, then use the available controls to manage matches.
-    <br>
-    <b>Available controls:</b>
-    Start Match, Rain, Suspend, Resume Match and Delete Current Live Match.
-    When a match is finished, shared team records and player career statistics update automatically.
-  </div>
-
-  <div class="section upload-box">
-    <h2>Upload Match JSON</h2>
-    <input class="input file" id="jsonFile" type="file" accept=".json,application/json">
-    <button class="btn" onclick="uploadJSON()">Upload Match</button>
-    <p id="uploadMsg" class="muted"></p>
-  </div>
-
-  <div class="section">
-    <h2>Matches</h2>
-    <div id="adminMatches"></div>
-  </div>
-
-  <div class="section">
-    <button class="btn secondary"
-      onclick="sessionStorage.removeItem('nict_admin');sessionStorage.removeItem('nict_admin_password');admin()">
-      Lock Admin
-    </button>
-  </div>`;
-  renderAdminMatches();
+  if(sessionStorage.getItem("nict_admin")!=="true")return admin();
+  const sections=[
+    ["dashboard","Dashboard"],["matches","Match Management"],["players","Player Records Manager"],
+    ["rankings","Ranking Manager"],["statistics","Statistics"],["settings","Settings"]
+  ];
+  app.innerHTML=head("Admin Dashboard","Manage matches, player records and format-wise rankings")+
+    `<div class="tabs admin-sections">${sections.map(([key,label])=>`<button class="btn ${adminSection===key?"":"secondary"}" onclick="setAdminSection('${key}')">${label}</button>`).join("")}</div>
+     <div id="adminContent" class="admin-content"></div>
+     <div class="section"><button class="btn secondary" onclick="lockAdmin()">Lock Admin</button></div>`;
+  const content=document.getElementById("adminContent");
+  if(adminSection==="dashboard"){
+    content.innerHTML=`<div class="grid">
+      <div class="card"><h3>Registered Players</h3><div class="big">${MANAGED_PLAYERS.length||DATA.career_records?.length||0}</div></div>
+      <div class="card"><h3>Matches</h3><div class="big">${DATA.live_matches?.length||0}</div></div>
+      <div class="card"><h3>Managed Rankings</h3><div class="big">${MANAGED_RANKINGS.length}</div></div>
+      <div class="card"><h3>Formats</h3><div class="big">3</div><span class="muted">Test · ODI · T20I</span></div>
+    </div><div class="section"><div class="notice">Approved match statistics continue to rebuild from the match database. A manually saved player-format record is stored separately and remains authoritative until an administrator changes it.</div></div>`;
+  }else if(adminSection==="matches"){
+    content.innerHTML=`<div class="notice">Manage match uploads, live controls and approval of completed-match statistics.</div>
+      <div class="section upload-box"><h2>Upload Match JSON</h2>
+        <input class="input file" id="jsonFile" type="file" accept=".json,application/json">
+        <button class="btn" onclick="uploadJSON()">Upload Match</button><p id="uploadMsg" class="muted"></p>
+      </div><div class="section"><h2>Matches</h2><div id="adminMatches"></div></div>`;
+    renderAdminMatches();
+  }else if(adminSection==="players"){
+    renderPlayerManager();
+  }else if(adminSection==="rankings"){
+    renderRankingManager();
+  }else if(adminSection==="statistics"){
+    content.innerHTML=`<div class="card"><h2>Statistics</h2>
+      <p class="muted">Approved completed matches are rebuilt from the shared match store. Manual format records remain persisted separately and take precedence over generated values.</p>
+      <button class="btn" onclick="rebuildCareerFromCompletedMatches()">Rebuild approved match statistics</button>
+      <div class="section"><b>Registered players:</b> ${MANAGED_PLAYERS.length||DATA.career_records?.length||0} · <b>Approved matches:</b> ${(DATA.live_matches||[]).filter(match=>match.player_records_enabled===true).length}</div>
+    </div>`;
+  }else{
+    content.innerHTML=`<div class="card"><h2>Settings</h2><p class="muted">Admin access uses an HttpOnly, SameSite session cookie. Configure ADMIN_PASSWORD and (recommended) ADMIN_SESSION_SECRET in Vercel environment variables.</p><button class="btn secondary" onclick="lockAdmin()">Sign out and lock dashboard</button></div>`;
+  }
+}
+function setAdminSection(section){adminSection=section;adminPanel()}
+const managerFields={
+ batting:[
+   ["matches","Matches"],["innings","Innings"],["runs","Runs"],["highest_score","Highest Score"],
+   ["batting_average","Batting Average"],["strike_rate","Strike Rate"],["hundreds","Hundreds"],
+   ["fifties","Fifties"],["fours","Fours"],["sixes","Sixes"]
+ ],
+ bowling:[
+   ["bowling_matches","Matches"],["bowling_innings","Innings"],["wickets","Wickets"],["best_bowling","Best Bowling"],
+   ["bowling_average","Bowling Average"],["economy_rate","Economy Rate"],["bowling_strike_rate","Strike Rate"],
+   ["five_wicket_hauls","Five-wicket Hauls"],["ten_wicket_hauls","Ten-wicket Hauls"]
+ ],
+ fielding:[["catches","Catches"],["stumpings","Stumpings"],["run_outs","Run Outs"]]
+};
+const rankingFields={
+ batting:[["matches","Matches"],["runs","Runs"],["average","Average"],["strike_rate","Strike Rate"]],
+ bowling:[["matches","Matches"],["wickets","Wickets"],["bowling_average","Bowling Average"],["economy_rate","Economy Rate"]],
+ "all-rounder":[["batting_average","Batting Average"],["bowling_average","Bowling Average"],["runs","Runs"],["wickets","Wickets"]]
+};
+let managedPlayerMessage="";
+let rankingManagerMessage="";
+let rankingPlayerSearch="";
+let selectedManagedDraft=null;
+let managerRecordDrafts={};
+let managerProfileDrafts={};
+function emptyManagedStats(){return {matches:0,innings:0,runs:0,highest_score:0,batting_average:0,strike_rate:0,hundreds:0,fifties:0,fours:0,sixes:0,bowling_matches:0,bowling_innings:0,wickets:0,best_bowling:"—",bowling_average:0,economy_rate:0,bowling_strike_rate:0,five_wicket_hauls:0,ten_wicket_hauls:0,catches:0,stumpings:0,run_outs:0}}
+function adminApi(path,options={}){
+ return fetch(path,{cache:"no-store",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}})
+   .then(async response=>{
+     const body=await response.text();let data={};
+     try{data=body?JSON.parse(body):{}}catch{data={error:body}}
+     if(!response.ok)throw new Error(data.error||data.message||"Request failed");
+     return data;
+   });
+}
+async function renderPlayerManager(){
+ const content=document.getElementById("adminContent");
+ if(!content)return;
+ content.innerHTML=`<div class="card empty">Loading registered players…</div>`;
+ try{
+   await adminApi("/api/players",{method:"POST",body:JSON.stringify({action:"bootstrap"})});
+   MANAGED_PLAYERS=await adminApi("/api/players");
+   renderPlayerManagerContent();
+ }catch(error){
+   content.innerHTML=`<div class="notice error-notice">${esc(error.message)}<br>Run player_records_schema.sql and verify Supabase environment variables before managing players.</div>`;
+ }
+}
+function selectedManagedPlayer(){
+ return selectedManagedId==="__new__"
+   ? selectedManagedDraft
+   : MANAGED_PLAYERS.find(player=>player.id===selectedManagedId)||null;
+}
+function managedDraftKey(player,format){return `${player?.id||"new"}:${format}`}
+function currentManagerStats(player,format){return managerRecordDrafts[managedDraftKey(player,format)]||formatStatsForPlayer(player,format)}
+function currentManagerProfile(player){return managerProfileDrafts[player?.id||"new"]||player}
+function renderPlayerManagerContent(){
+ const content=document.getElementById("adminContent");
+ if(!content)return;
+ const selected=selectedManagedPlayer();
+ const profile=selected?currentManagerProfile(selected):{};
+ const rows=MANAGED_PLAYERS.map(player=>`<button class="managed-player-option ${player.id===selectedManagedId?"active":""}" onclick="selectManagedPlayer('${esc(player.id)}')">
+   <b>${esc(player.name)}</b><small>${esc(player.team)} · ${esc(player.role)}</small></button>`).join("");
+ const stats=selected?currentManagerStats(selected,managedFormat):emptyManagedStats();
+ const statsForm=(section,title)=>`<fieldset class="manager-fieldset"><legend>${title}</legend><div class="manager-form-grid">
+   ${managerFields[section].map(([key,label])=>`<label>${label}<input class="input manager-stat-input" data-stat="${key}" type="${key==="best_bowling"?"text":"number"}" ${key==="best_bowling"?"":"min=\"0\" step=\"any\""} value="${esc(stats[key]??(key==="best_bowling"?"—":0))}"></label>`).join("")}
+ </div></fieldset>`;
+ content.innerHTML=`<div class="notice ${managedPlayerMessage?"success-notice":""}" id="playerManagerNotice">${esc(managedPlayerMessage||"Manual records are stored per format and are not overwritten by match-stat rebuilding.")}</div>
+ <div class="manager-layout">
+  <aside class="card manager-list"><div class="manager-list-head"><h2>Players (${MANAGED_PLAYERS.length})</h2><button class="btn" onclick="newManagedPlayer()">Add player</button></div>
+   <input class="input" id="managedPlayerSearch" placeholder="Search players" oninput="filterManagedPlayers(this.value)">
+   <div id="managedPlayerOptions" class="managed-player-options">${rows||`<p class="muted">No players registered.</p>`}</div>
+  </aside>
+  <section class="card manager-editor">${selected?`
+   <h2>${selectedManagedId==="__new__"?"Add player":"Edit player"}</h2>
+   <form onsubmit="saveManagedPlayer();return false">
+    <div class="manager-form-grid profile-fields">
+     <label>Player Name<input class="input" id="managedName" maxlength="100" required value="${esc(profile.name||"")}"></label>
+     <label>Team<input class="input" id="managedTeam" maxlength="100" required value="${esc(profile.team||"")}"></label>
+     <label>Role<select class="input" id="managedRole">${["Batsman","Bowler","All-rounder","Wicketkeeper"].map(role=>`<option ${profile.role===role?"selected":""}>${role}</option>`).join("")}</select></label>
+     <label>Country<input class="input" id="managedCountry" maxlength="80" value="${esc(profile.country||"India")}"></label>
+     <label class="manager-wide">Player Image URL or site path<input class="input" id="managedImage" maxlength="500" placeholder="https://… or /assets/player.png" value="${esc(profile.image||"")}"></label>
+    </div>
+    <div class="tabs format-tabs">${["Test","ODI","T20I"].map(format=>`<button type="button" class="btn ${format===managedFormat?"":"secondary"}" onclick="setManagedFormat('${format}')">${format} Records</button>`).join("")}</div>
+    ${statsForm("batting","Batting Statistics")}${statsForm("bowling","Bowling Statistics")}${statsForm("fielding","Fielding Statistics")}
+    <div class="manager-actions"><button class="btn" type="submit">Save Player and ${managedFormat} Records</button>
+     ${selectedManagedId!=="__new__"?`<button type="button" class="btn danger" onclick="deleteManagedPlayer()">Delete Player</button>`:""}
+    </div>
+   </form>`:`<div class="empty">Select a player or add a new player.</div>`}
+  </section>
+ </div>`;
+ managedPlayerMessage="";
+}
+function filterManagedPlayers(value){
+ const query=String(value||"").toLowerCase();
+ document.querySelectorAll(".managed-player-option").forEach(button=>{
+   button.hidden=!button.innerText.toLowerCase().includes(query);
+ });
+}
+function selectManagedPlayer(id){selectedManagedId=id;selectedManagedDraft=null;managerRecordDrafts={};managerProfileDrafts={};managedPlayerMessage="";renderPlayerManagerContent()}
+function newManagedPlayer(){
+ selectedManagedId="__new__";
+ selectedManagedDraft={name:"",team:"",role:"Batsman",country:"India",image:"",records:{Test:emptyManagedStats(),ODI:emptyManagedStats(),T20I:emptyManagedStats()}};
+ managerRecordDrafts={};managerProfileDrafts={};managedFormat="Test";managedPlayerMessage="";renderPlayerManagerContent();
+}
+function setManagedFormat(format){
+ const selected=selectedManagedPlayer();
+ if(selected){
+   const stats={...emptyManagedStats(),...currentManagerStats(selected,managedFormat)};
+   document.querySelectorAll(".manager-stat-input").forEach(input=>{stats[input.dataset.stat]=input.type==="text"?input.value:Number(input.value||0)});
+   managerRecordDrafts[managedDraftKey(selected,managedFormat)]=stats;
+   managerProfileDrafts[selected.id||"new"]={
+     ...currentManagerProfile(selected),
+     name:document.getElementById("managedName").value,
+     team:document.getElementById("managedTeam").value,
+     role:document.getElementById("managedRole").value,
+     country:document.getElementById("managedCountry").value,
+     image:document.getElementById("managedImage").value
+   };
+ }
+ managedFormat=format;renderPlayerManagerContent();
+}
+async function saveManagedPlayer(){
+ const selected=selectedManagedPlayer();if(!selected)return;
+ const activeStats={...emptyManagedStats(),...currentManagerStats(selected,managedFormat)};
+ document.querySelectorAll(".manager-stat-input").forEach(input=>{activeStats[input.dataset.stat]=input.type==="text"?input.value:Number(input.value||0)});
+ managerRecordDrafts[managedDraftKey(selected,managedFormat)]=activeStats;
+ const records={[managedFormat]:activeStats};
+ const player={...(selected.id?{id:selected.id}:{}),name:document.getElementById("managedName").value.trim(),team:document.getElementById("managedTeam").value.trim(),role:document.getElementById("managedRole").value,country:document.getElementById("managedCountry").value.trim(),image:document.getElementById("managedImage").value.trim()};
+ managerProfileDrafts[selected.id||"new"]=player;
+ const profileDraft={...selected,...player,records:{...(selected.records||{}),[managedFormat]:activeStats}};
+ if(selectedManagedId==="__new__")selectedManagedDraft=profileDraft;
+ else MANAGED_PLAYERS=MANAGED_PLAYERS.map(item=>item.id===selected.id?profileDraft:item);
+ try{
+   await adminApi("/api/players",{method:"POST",body:JSON.stringify({player,records})});
+   MANAGED_PLAYERS=await adminApi("/api/players");
+   selectedManagedId=selected.id||MANAGED_PLAYERS.find(item=>item.name===player.name)?.id||"";
+   if(!selected.id&&selectedManagedId){
+     for(const format of ["Test","ODI","T20I"]){
+       const draft=managerRecordDrafts[`new:${format}`];
+       if(draft)managerRecordDrafts[`${selectedManagedId}:${format}`]=draft;
+       delete managerRecordDrafts[`new:${format}`];
+     }
+   }
+   selectedManagedDraft=null;delete managerRecordDrafts[managedDraftKey(selected,managedFormat)];managedPlayerMessage=`Player profile and ${managedFormat} records saved.`;
+   delete managerProfileDrafts[selected.id||"new"];
+   renderPlayerManagerContent();
+ }catch(error){managedPlayerMessage=error.message;renderPlayerManagerContent();const notice=document.getElementById("playerManagerNotice");if(notice)notice.classList.add("error-notice")}
+}
+async function deleteManagedPlayer(){
+ const selected=selectedManagedPlayer();if(!selected||!confirm(`Delete ${selected.name}? This also removes the player's rankings.`))return;
+ try{
+   await adminApi(`/api/players?id=${encodeURIComponent(selected.id)}`,{method:"DELETE"});
+   MANAGED_PLAYERS=await adminApi("/api/players");selectedManagedId="";managedPlayerMessage="Player deleted.";renderPlayerManagerContent();
+ }catch(error){managedPlayerMessage=error.message;renderPlayerManagerContent();document.getElementById("playerManagerNotice")?.classList.add("error-notice")}
+}
+async function renderRankingManager(){
+ const content=document.getElementById("adminContent");
+ if(!content)return;
+ content.innerHTML=`<div class="card empty">Loading rankings…</div>`;
+ try{
+   await adminApi("/api/players",{method:"POST",body:JSON.stringify({action:"bootstrap"})});
+   MANAGED_PLAYERS=await adminApi("/api/players");
+   const result=await adminApi("/api/rankings");
+   MANAGED_RANKINGS=result.rankings||[];
+   renderRankingManagerContent(result.updated_at);
+ }catch(error){content.innerHTML=`<div class="notice error-notice">${esc(error.message)}</div>`}
+}
+function renderRankingManagerContent(updatedAt=""){
+ const content=document.getElementById("adminContent");if(!content)return;
+ const rows=MANAGED_RANKINGS.filter(row=>row.format===rankingAdminFormat&&row.category===rankingAdminCategory).sort((a,b)=>a.position-b.position);
+ const categoryFields=rankingFields[rankingAdminCategory];
+ const editing=rows.find(row=>row.player_id===editingRankingPlayerId);
+ const latestUpdate=updatedAt||MANAGED_RANKINGS.map(row=>row.updated_at).filter(Boolean).sort().at(-1)||"";
+ const candidatePlayers=MANAGED_PLAYERS.filter(player=>
+   player.name.toLowerCase().includes(rankingPlayerSearch.toLowerCase())&&
+   !MANAGED_RANKINGS.some(row=>row.format===rankingAdminFormat&&row.category===rankingAdminCategory&&row.player_id===player.id&&row.player_id!==editingRankingPlayerId)
+ );
+ content.innerHTML=`<div class="notice ${rankingManagerMessage?"success-notice":""}" id="rankingManagerNotice">${esc(rankingManagerMessage||`Latest update: ${latestUpdate?new Date(latestUpdate).toLocaleString():"No rankings yet"}`)}</div>
+ <div class="tabs format-tabs">${["Test","ODI","T20I"].map(format=>`<button class="btn ${format===rankingAdminFormat?"":"secondary"}" onclick="setRankingAdminFormat('${format}')">${format} Rankings</button>`).join("")}</div>
+ <div class="tabs format-tabs">${[["batting","Batting"],["bowling","Bowling"],["all-rounder","All-rounder"]].map(([key,label])=>`<button class="btn ${key===rankingAdminCategory?"":"secondary"}" onclick="setRankingAdminCategory('${key}')">${label}</button>`).join("")}</div>
+ <div class="manager-actions"><button class="btn secondary" onclick="sortAdminRankings()">Sort by rating points</button>
+ <span class="muted">Players are unique within each format and category.</span></div>
+ ${table(["Position","Player","Rating","Matches","Main Statistics","Actions"],rows.map(row=>`<tr>
+  <td>${row.position}</td><td>${esc(row.player?.name||"")}</td><td>${row.rating_points}</td><td>${row.matches||0}</td>
+  <td>${categoryFields.map(([key,label])=>`${label}: ${esc(row[key]??0)}`).join(" · ")}</td>
+  <td><button class="btn secondary" onclick="editAdminRanking('${esc(row.player_id)}')">Edit</button>
+  <button class="btn danger" onclick="removeAdminRanking('${esc(row.player_id)}')">Remove</button></td></tr>`))}
+ <section class="card ranking-editor"><h2>${editing?"Edit ranking":"Add player to ranking"}</h2>
+  <form onsubmit="saveAdminRanking();return false">
+   <div class="manager-form-grid">
+    <label>Search players<input class="input" value="${esc(rankingPlayerSearch)}" oninput="filterRankingPlayers(this.value)"></label>
+    <label>Player<select id="rankingPlayerId" class="input" required ${editing?"disabled":""}>
+     ${editing?`<option value="${esc(editing.player_id)}" selected>${esc(editing.player?.name||"")}</option>`:candidatePlayers.map(player=>`<option value="${esc(player.id)}">${esc(player.name)} · ${esc(player.team)}</option>`).join("")}
+    </select></label>
+    <label>Position<input class="input" id="rankingPosition" type="number" min="1" step="1" required value="${editing?.position||rows.length+1}"></label>
+    <label>Rating Points<input class="input" id="rankingRating" type="number" min="0" step="any" required value="${editing?.rating_points||0}"></label>
+    ${categoryFields.map(([key,label])=>`<label>${label}<input class="input" id="ranking-${key}" type="number" min="0" step="any" value="${editing?.[key]||0}"></label>`).join("")}
+    <label class="checkbox-field"><input id="manualRankingPosition" type="checkbox" ${editing?"checked":""}> Keep this position manually</label>
+   </div>
+   <div class="manager-actions"><button class="btn" type="submit">${editing?"Save ranking":"Add to ranking"}</button>${editing?`<button class="btn secondary" type="button" onclick="cancelRankingEdit()">Cancel</button>`:""}</div>
+  </form>
+ </section>`;
+ rankingManagerMessage="";
+}
+function setRankingAdminFormat(format){rankingAdminFormat=format;editingRankingPlayerId="";renderRankingManagerContent()}
+function setRankingAdminCategory(category){rankingAdminCategory=category;editingRankingPlayerId="";renderRankingManagerContent()}
+function editAdminRanking(playerId){editingRankingPlayerId=playerId;renderRankingManagerContent()}
+function cancelRankingEdit(){editingRankingPlayerId="";renderRankingManagerContent()}
+function filterRankingPlayers(value){
+ rankingPlayerSearch=String(value||"");
+ const select=document.getElementById("rankingPlayerId");
+ if(!select||select.disabled)return;
+ const selected=select.value;
+ const candidates=MANAGED_PLAYERS.filter(player=>
+   player.name.toLowerCase().includes(rankingPlayerSearch.toLowerCase())&&
+   !MANAGED_RANKINGS.some(row=>row.format===rankingAdminFormat&&row.category===rankingAdminCategory&&row.player_id===player.id&&row.player_id!==editingRankingPlayerId)
+ );
+ select.innerHTML=candidates.map(player=>`<option value="${esc(player.id)}" ${player.id===selected?"selected":""}>${esc(player.name)} · ${esc(player.team)}</option>`).join("");
+}
+async function saveAdminRanking(){
+ const playerId=editingRankingPlayerId||document.getElementById("rankingPlayerId")?.value;
+ if(!playerId)return;
+ const stats=Object.fromEntries(rankingFields[rankingAdminCategory].map(([key])=>[key,Number(document.getElementById(`ranking-${key}`).value||0)]));
+ const payload={format:rankingAdminFormat,category:rankingAdminCategory,player_id:playerId,position:Number(document.getElementById("rankingPosition").value),rating_points:Number(document.getElementById("rankingRating").value),stats,manual_position:document.getElementById("manualRankingPosition").checked};
+ try{
+   await adminApi("/api/rankings",{method:"POST",body:JSON.stringify(payload)});
+   const result=await adminApi("/api/rankings");MANAGED_RANKINGS=result.rankings||[];
+   editingRankingPlayerId="";rankingManagerMessage="Ranking saved.";renderRankingManagerContent(result.updated_at);
+ }catch(error){rankingManagerMessage=error.message;renderRankingManagerContent();document.getElementById("rankingManagerNotice")?.classList.add("error-notice")}
+}
+async function removeAdminRanking(playerId){
+ if(!confirm("Remove this player from the selected ranking?"))return;
+ try{
+   await adminApi(`/api/rankings?format=${encodeURIComponent(rankingAdminFormat)}&category=${encodeURIComponent(rankingAdminCategory)}&player_id=${encodeURIComponent(playerId)}`,{method:"DELETE"});
+   const result=await adminApi("/api/rankings");MANAGED_RANKINGS=result.rankings||[];rankingManagerMessage="Player removed from ranking.";renderRankingManagerContent(result.updated_at);
+ }catch(error){rankingManagerMessage=error.message;renderRankingManagerContent();document.getElementById("rankingManagerNotice")?.classList.add("error-notice")}
+}
+async function sortAdminRankings(){
+ try{
+   await adminApi("/api/rankings",{method:"POST",body:JSON.stringify({action:"sort",format:rankingAdminFormat,category:rankingAdminCategory})});
+   const result=await adminApi("/api/rankings");MANAGED_RANKINGS=result.rankings||[];rankingManagerMessage="Sorted by rating points.";renderRankingManagerContent(result.updated_at);
+ }catch(error){rankingManagerMessage=error.message;renderRankingManagerContent();document.getElementById("rankingManagerNotice")?.classList.add("error-notice")}
 }
 
 let __nictCompleting=false;

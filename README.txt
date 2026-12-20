@@ -1,6 +1,6 @@
-NICT Cricket Centre Pro v2 — Frontend Only
+NICT Cricket Centre Pro
 
-UPDATES
+FEATURES
 - Upper-right Menu contains Admin and all records/rankings options.
 - No legacy placeholder team name is displayed anywhere.
 - Short teams: GCET, GLB, ABES, JSS, KCC.
@@ -21,20 +21,16 @@ UPDATES
 - Test/ODI/T20 batting rankings are separate.
 - Career records include 100s, 50+ scores, fours, sixes and wickets.
 - Records include most centuries, most 50+ scores, sixes, fours, wickets and catches.
+- Supabase-backed match management, player records and format/category rankings.
+- Admin routes use a secure HttpOnly session cookie; credentials are server-side.
 
-ADMIN
-Admin password is configured through the `ADMIN_PASSWORD` environment variable.
+SETUP
+- Run `supabase_schema.sql`, followed by `player_records_schema.sql` in Supabase.
+- Configure `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PASSWORD`, and
+  `ADMIN_SESSION_SECRET` in Vercel. Never expose the service-role key or admin
+  credentials to browser code.
+- Deploy the project root to Vercel. See `MULTI_DEVICE_SETUP.md`.
 
-IMPORTANT
-This is a frontend-only application. Uploaded matches are stored in the browser
-that performs the upload. A frontend-only site cannot globally publish a new
-upload to every phone without a shared backend/database. The bundled matches
-and records are available to everyone from Vercel; new browser uploads are local
-to that browser.
-
-The team logos included in assets/logos were cropped from the logo sheet supplied
-in the conversation.
-
-
-RUN TOTALS
-Every player career record now contains explicit Test Runs, ODI Runs, T20 Runs and Career Runs. Individual player pages display all four totals, and the Career Records table displays the three format totals plus the combined career total.
+Manual per-format records are stored separately from calculated match statistics.
+For a format with a manual record, that record remains authoritative until an
+administrator edits it; other formats continue to reflect approved matches.

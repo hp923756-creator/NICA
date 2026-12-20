@@ -19,14 +19,13 @@
   The service-role key stays on the server.
 */
 
+import { requireAdmin } from "../lib/admin-auth.js";
+
 const SB_URL =
   process.env.SUPABASE_URL;
 
 const SB_KEY =
   process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-const ADMIN_PASSWORD =
-  process.env.ADMIN_PASSWORD;
 
 function configurationError() {
   const missing = [];
@@ -95,18 +94,6 @@ async function sb(
   }
 
   return data;
-}
-
-function adminOK(req) {
-  if (!ADMIN_PASSWORD) {
-    return false;
-  }
-
-  return (
-    req.headers[
-      "x-admin-password"
-    ] === ADMIN_PASSWORD
-  );
 }
 
 function getId(req) {
@@ -413,14 +400,7 @@ export default async function handler(
     /*
       Everything below this point is admin-only.
     */
-    if (!adminOK(req)) {
-      return res
-        .status(401)
-        .json({
-          error:
-            "Admin authentication required"
-        });
-    }
+    if (!requireAdmin(req, res)) return;
 
     if (
       req.method === "POST" ||

@@ -6,7 +6,7 @@ This version includes:
 - 60-second over breaks
 - 15-minute innings break
 - Complete ball-by-ball commentary
-- Admin password 12309856
+- Admin authentication is configured with server environment variables.
 - JSON match upload
 - Automatic completed-match performance updates to career records
 - Test/ODI/T20 statistics kept separate

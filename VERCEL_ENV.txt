@@ -3,6 +3,10 @@ Vercel Environment Variables
 SUPABASE_URL=YOUR_SUPABASE_PROJECT_URL
 SUPABASE_SERVICE_ROLE_KEY=YOUR_SUPABASE_SERVICE_ROLE_KEY
 ADMIN_PASSWORD=your-chosen-admin-password
+ADMIN_SESSION_SECRET=your-separate-long-random-session-signing-secret
+
+After setting environment variables, run supabase_schema.sql and
+player_records_schema.sql in the Supabase SQL editor, then redeploy.
 
 Root Directory: .
 Framework Preset: Other

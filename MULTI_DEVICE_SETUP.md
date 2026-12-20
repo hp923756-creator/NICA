@@ -8,14 +8,18 @@ No Render process is required.
 
 ## Setup
 1. Create a free Supabase project.
-2. Open Supabase SQL Editor and run `supabase_schema.sql`.
+2. Open Supabase SQL Editor and run `supabase_schema.sql`, then
+   `player_records_schema.sql`.
 3. In Vercel → Settings → Environment Variables add:
    `SUPABASE_URL` = your project URL
    `SUPABASE_SERVICE_ROLE_KEY` = Supabase service-role key
    `ADMIN_PASSWORD` = your chosen admin password
+   `ADMIN_SESSION_SECRET` = a separate long random session-signing secret
 4. Redeploy Vercel.
 
 **Never put SUPABASE_SERVICE_ROLE_KEY into app.js or any public file.**
+The admin password is submitted only to `/api/admin-auth`; the API issues an
+HttpOnly, SameSite session cookie. Do not put admin credentials in frontend files.
 
 ## Shared match behavior
 Admin uploads the complete ball-by-ball JSON once.
@@ -45,4 +49,6 @@ Share:
 No viewer login is required.
 
 ## Career/rankings
-`/api/stats` recalculates career and format records from the shared completed matches, so records are not dependent on one phone's localStorage.
+`/api/stats` recalculates automatic career and format records from approved
+completed matches. A format manually edited in Player Records Manager is stored
+separately as an explicit override and is not replaced by a match rebuild.
