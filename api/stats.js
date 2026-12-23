@@ -128,30 +128,40 @@ function legal(d) {
 function isWide(d) {
   const e =
     st(d.extra_type).toLowerCase();
+  const parts =
+    d.extras && typeof d.extras === "object"
+      ? d.extras
+      : null;
 
   return [
     "wide",
     "wides",
     "w"
-  ].includes(e);
+  ].includes(e) ||
+    Number(parts?.wides || 0) > 0;
 }
 
 function isNoBall(d) {
   const e =
     st(d.extra_type).toLowerCase();
+  const parts =
+    d.extras && typeof d.extras === "object"
+      ? d.extras
+      : null;
 
   return [
     "no-ball",
     "noball",
     "no ball",
     "nb"
-  ].includes(e);
+  ].includes(e) ||
+    Number(parts?.no_balls || parts?.no_ball || parts?.noballs || 0) > 0;
 }
 
 function offBat(d) {
   return num(
-    d.runs ??
     d.runs_off_bat ??
+    d.runs ??
     d.batter_runs
   );
 }
@@ -193,6 +203,14 @@ function extras(d) {
   };
 }
 
+function bowlerConceded(d) {
+  return (
+    offBat(d) +
+    extras(d).wides +
+    extras(d).no_balls
+  );
+}
+
 function deliveryTotal(d) {
   if (
     d.total_runs !== undefined
@@ -216,16 +234,195 @@ function wicketBowlerCredit(d) {
   const type =
     st(
       d.wicket_type ||
+      d.dismissal_type ||
       d.dismissal
-    ).toLowerCase();
+    )
+      .toLowerCase()
+      .replace(/[\s_-]+/g, "");
 
   return !(
-    type.includes("run out") ||
     type.includes("runout") ||
     type.includes("retired") ||
     type.includes("obstruct") ||
-    type.includes("timed out")
+    type.includes("timedout") ||
+    type.includes("hittheballtwice")
   );
+}
+
+function wicketType(d) {
+  return st(
+    d.wicket_type ||
+    d.dismissal_type ||
+    d.dismissal
+  )
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+}
+
+function wicketAllowedOnFreeHit(d) {
+  return [
+    "runout",
+    "obstructingthefield",
+    "hittheballtwice"
+  ].includes(wicketType(d));
+}
+
+function wicketCountsForTeam(d) {
+  return wicketType(d) !== "retiredhurt";
+}
+
+function resolveDismissedPlayer(d, striker) {
+  const explicit =
+    st(
+      d.dismissed_player ||
+      d.run_out_batter
+    );
+
+  if (explicit) return explicit;
+  if (wicketType(d) !== "runout") return striker;
+
+  const end =
+    st(
+      d.dismissed_end ||
+      d.run_out_end ||
+      d.wicket_end
+    )
+      .toLowerCase()
+      .replace(/[\s_-]+/g, "");
+
+  if (["striker", "batter", "batting"].includes(end)) return striker;
+  if (["nonstriker", "nonbatter"].includes(end)) return st(d.non_striker);
+  return "";
+}
+
+function betterBowlingFigure(existing, wickets, runs) {
+  const match =
+    st(existing).match(/^(\d+)\/(\d+)/);
+  if (!match) return `${wickets}/${runs}`;
+  const existingWickets =
+    Number(match[1]);
+  const existingRuns =
+    Number(match[2]);
+  return (
+    wickets > existingWickets ||
+    (
+      wickets === existingWickets &&
+      runs < existingRuns
+    )
+  )
+    ? `${wickets}/${runs}`
+    : existing;
+}
+
+function setBowlingDerivedStats(target, current, baseline = {}) {
+  const baselineRuns =
+    num(baseline.bowling_runs);
+  const baselineBalls =
+    num(baseline.bowling_balls);
+  const baselineWickets =
+    num(baseline.bowling_wickets);
+  const hasRawBaseline =
+    baselineRuns > 0 &&
+    baselineBalls > 0;
+
+  const currentRuns =
+    num(current.bowling_runs);
+  const currentBalls =
+    num(current.bowling_balls);
+  const currentWickets =
+    num(current.bowling_wickets);
+
+  target.current_bowling_runs =
+    currentRuns;
+  target.current_bowling_balls =
+    currentBalls;
+  target.current_bowling_wickets =
+    currentWickets;
+  target.current_bowling_average =
+    currentWickets
+      ? +(
+          currentRuns /
+          currentWickets
+        ).toFixed(2)
+      : 0;
+  target.current_bowling_strike_rate =
+    currentWickets &&
+    currentBalls
+      ? +(
+          currentBalls /
+          currentWickets
+        ).toFixed(2)
+      : 0;
+  target.current_bowling_economy =
+    currentBalls
+      ? +(
+          currentRuns /
+          (
+            currentBalls /
+            6
+          )
+        ).toFixed(2)
+      : 0;
+
+  if (hasRawBaseline) {
+    const combinedRuns =
+      baselineRuns +
+      currentRuns;
+    const combinedBalls =
+      baselineBalls +
+      currentBalls;
+    const combinedWickets =
+      baselineWickets +
+      currentWickets;
+    target.bowling_average =
+      combinedWickets
+        ? +(
+            combinedRuns /
+            combinedWickets
+          ).toFixed(2)
+        : 0;
+    target.bowling_strike_rate =
+      combinedWickets
+        ? +(
+            combinedBalls /
+            combinedWickets
+          ).toFixed(2)
+        : 0;
+    target.economy_rate =
+      combinedBalls
+        ? +(
+            combinedRuns /
+            (
+              combinedBalls /
+              6
+            )
+          ).toFixed(2)
+        : 0;
+    target.bowling_totals_source =
+      "combined-baseline-and-current";
+  } else {
+    const baselineAverage =
+      num(baseline.bowling_average);
+    const baselineStrike =
+      num(baseline.bowling_strike_rate);
+    const baselineEconomy =
+      num(
+        baseline.economy_rate ??
+        baseline.economy
+      );
+
+    target.bowling_average =
+      baselineAverage ||
+      target.current_bowling_average;
+    target.bowling_strike_rate =
+      baselineStrike ||
+      target.current_bowling_strike_rate;
+    target.economy_rate =
+      baselineEconomy ||
+      target.current_bowling_economy;
+    target.bowling_totals_source =
+      "baseline-preserved";
+  }
 }
 
 function getDeliveries(m) {
@@ -343,6 +540,20 @@ function calculateMatchStats(
   const fielders = {};
 
   const inningsPlayers = {};
+  const freeHitPending = {};
+
+  const inningsPlayer = (name, innings) => {
+    if (!name) return null;
+    const key = `${name}|${innings}`;
+    inningsPlayers[key] ||= {
+      player: name,
+      innings,
+      runs: 0,
+      balls: 0,
+      out: false
+    };
+    return inningsPlayers[key];
+  };
 
   for (
     const d of deliveries
@@ -371,6 +582,15 @@ function calculateMatchStats(
 
     const bowler =
       st(d.bowler);
+    const freeHit =
+      Boolean(freeHitPending[innings]);
+    const validWicket =
+      num(d.wicket) > 0 &&
+      (!freeHit || wicketAllowedOnFreeHit(d));
+    const dismissed =
+      validWicket
+        ? resolveDismissedPlayer(d, striker)
+        : "";
 
     if (striker) {
       const p =
@@ -380,21 +600,8 @@ function calculateMatchStats(
           battingTeam
         );
 
-      const key =
-        `${striker}|${innings}`;
-
-      inningsPlayers[key] =
-        inningsPlayers[key] ||
-        {
-          player: striker,
-          innings,
-          runs: 0,
-          balls: 0,
-          out: false
-        };
-
       const ip =
-        inningsPlayers[key];
+        inningsPlayer(striker, innings);
 
       ip.runs +=
         offBat(d);
@@ -431,22 +638,21 @@ function calculateMatchStats(
         p.sixes += 1;
       }
 
-      if (
-        num(d.wicket)
-      ) {
-        const dismissed =
-          st(
-            d.dismissed_player ||
-            d.batsman
-          );
+    }
 
-        if (
-          dismissed ===
-          striker
-        ) {
-          ip.out = true;
-        }
-      }
+    if (
+      validWicket &&
+      wicketCountsForTeam(d) &&
+      dismissed
+    ) {
+      ensurePlayer(
+        players,
+        dismissed,
+        battingTeam
+      );
+      const dismissedInnings =
+        inningsPlayer(dismissed, innings);
+      dismissedInnings.out = true;
     }
 
     if (bowler) {
@@ -457,15 +663,34 @@ function calculateMatchStats(
             team(
               d.bowling_team
             ),
-          wickets: 0
+          wickets: 0,
+          runs: 0,
+          legal: 0,
+          innings: 0,
+          matches: 1,
+          inningsMap: {}
         };
       }
 
+      const bowlerInnings =
+        bowlers[bowler].inningsMap[innings] ||= {
+          wickets: 0,
+          runs: 0
+        };
+      const conceded =
+        bowlerConceded(d);
+      bowlers[bowler].runs += conceded;
+      bowlerInnings.runs += conceded;
+      if (legal(d)) bowlers[bowler].legal += 1;
+
       if (
+        validWicket &&
         wicketBowlerCredit(d)
       ) {
         bowlers[bowler]
           .wickets +=
+          num(d.wicket);
+        bowlerInnings.wickets +=
           num(d.wicket);
       }
     }
@@ -473,37 +698,58 @@ function calculateMatchStats(
     const fielder =
       st(
         d.fielder ||
-        d.fielder_1
+        d.fielder_1 ||
+        d.fielders?.[0]?.name
       );
+    const keeper =
+      st(
+        d.keeper ||
+        d.wicketkeeper ||
+        d.fielder ||
+        d.fielders?.[0]?.name
+      );
+    const type = wicketType(d);
 
-    if (
-      fielder &&
-      num(d.wicket)
-    ) {
-      if (!fielders[fielder]) {
-        fielders[fielder] = {
-          name: fielder,
-          short_team:
-            team(
-              d.bowling_team
-            ),
-          catches: 0
-        };
-      }
-
-      const type =
-        st(
-          d.wicket_type
-        ).toLowerCase();
-
+    if (validWicket && wicketCountsForTeam(d)) {
       if (
-        type.includes(
-          "catch"
+        fielder &&
+        (
+          type.includes("catch") ||
+          type.includes("caught") ||
+          type === "runout"
         )
       ) {
-        fielders[fielder]
-          .catches += 1;
+        fielders[fielder] ||= {
+          name: fielder,
+          short_team: team(d.bowling_team),
+          catches: 0,
+          stumpings: 0,
+          runouts: 0
+        };
+        if (type.includes("catch") || type.includes("caught")) {
+          fielders[fielder].catches += 1;
+        }
+        if (type === "runout") fielders[fielder].runouts += 1;
       }
+
+      if (keeper && type === "stumped") {
+        fielders[keeper] ||= {
+          name: keeper,
+          short_team: team(d.bowling_team),
+          catches: 0,
+          stumpings: 0,
+          runouts: 0
+        };
+        fielders[keeper].stumpings += 1;
+      }
+    }
+
+    if (isNoBall(d)) {
+      freeHitPending[innings] = true;
+    } else if (freeHit && !legal(d)) {
+      freeHitPending[innings] = true;
+    } else {
+      freeHitPending[innings] = false;
     }
   }
 
@@ -581,6 +827,29 @@ function calculateMatchStats(
       num(players[name]?.fours);
     p.sixes =
       num(players[name]?.sixes);
+  }
+
+  for (
+    const bowler of
+    Object.values(bowlers)
+  ) {
+    const entries =
+      Object.values(
+        bowler.inningsMap
+      );
+    bowler.innings =
+      entries.length;
+    const best =
+      entries.sort(
+        (a, b) =>
+          b.wickets - a.wickets ||
+          a.runs - b.runs
+      )[0];
+    bowler.bestWickets =
+      best?.wickets || 0;
+    bowler.bestRuns =
+      best?.runs || 0;
+    delete bowler.inningsMap;
   }
 
   return {
@@ -956,11 +1225,108 @@ export default async function handler(
           );
         }
 
+        const historicalBowling =
+          {
+            bowling_runs:
+              num(
+                careerPlayer.historical_bowling_runs ??
+                careerPlayer.bowling_runs
+              ),
+            bowling_balls:
+              num(
+                careerPlayer.historical_bowling_balls ??
+                careerPlayer.bowling_balls
+              ),
+            bowling_wickets:
+              num(
+                careerPlayer.historical_bowling_wickets ??
+                careerPlayer.wickets
+              ),
+            bowling_average:
+              num(
+                careerPlayer.historical_bowling_average ??
+                careerPlayer.bowling_average
+              ),
+            bowling_strike_rate:
+              num(
+                careerPlayer.historical_bowling_strike_rate ??
+                careerPlayer.bowling_strike_rate
+              ),
+            economy_rate:
+              num(
+                careerPlayer.historical_bowling_economy ??
+                careerPlayer.economy_rate ??
+                careerPlayer.economy
+              )
+          };
+        const currentBowling =
+          {
+            bowling_runs:
+              num(
+                careerPlayer.current_bowling_runs
+              ) +
+              b.runs,
+            bowling_balls:
+              num(
+                careerPlayer.current_bowling_balls
+              ) +
+              b.legal,
+            bowling_wickets:
+              num(
+                careerPlayer.current_bowling_wickets
+              ) +
+              b.wickets
+          };
+
+        careerPlayer.historical_bowling_runs =
+          historicalBowling.bowling_runs;
+        careerPlayer.historical_bowling_balls =
+          historicalBowling.bowling_balls;
+        careerPlayer.historical_bowling_wickets =
+          historicalBowling.bowling_wickets;
+        careerPlayer.historical_bowling_average =
+          historicalBowling.bowling_average;
+        careerPlayer.historical_bowling_strike_rate =
+          historicalBowling.bowling_strike_rate;
+        careerPlayer.historical_bowling_economy =
+          historicalBowling.economy_rate;
+        careerPlayer.current_bowling_runs =
+          currentBowling.bowling_runs;
+        careerPlayer.current_bowling_balls =
+          currentBowling.bowling_balls;
+        careerPlayer.current_bowling_wickets =
+          currentBowling.bowling_wickets;
+        careerPlayer.bowling_runs =
+          historicalBowling.bowling_runs +
+          currentBowling.bowling_runs;
+        careerPlayer.bowling_balls =
+          historicalBowling.bowling_balls +
+          currentBowling.bowling_balls;
         careerPlayer.wickets =
-          num(
-            careerPlayer.wickets
-          ) +
-          b.wickets;
+          historicalBowling.bowling_wickets +
+          currentBowling.bowling_wickets;
+        setBowlingDerivedStats(
+          careerPlayer,
+          currentBowling,
+          historicalBowling
+        );
+        if (!stats.players[name]) {
+          careerPlayer.matches =
+            num(careerPlayer.matches) +
+            b.matches;
+        }
+        careerPlayer.bowling_matches =
+          num(careerPlayer.bowling_matches) +
+          b.matches;
+        careerPlayer.bowling_innings =
+          num(careerPlayer.bowling_innings) +
+          b.innings;
+        careerPlayer.best_bowling =
+          betterBowlingFigure(
+            careerPlayer.best_bowling,
+            b.bestWickets,
+            b.bestRuns
+          );
 
         let fp =
           formats.find(
@@ -997,11 +1363,108 @@ export default async function handler(
           );
         }
 
+        const historicalFormatBowling =
+          {
+            bowling_runs:
+              num(
+                fp.historical_bowling_runs ??
+                fp.bowling_runs
+              ),
+            bowling_balls:
+              num(
+                fp.historical_bowling_balls ??
+                fp.bowling_balls
+              ),
+            bowling_wickets:
+              num(
+                fp.historical_bowling_wickets ??
+                fp.wickets
+              ),
+            bowling_average:
+              num(
+                fp.historical_bowling_average ??
+                fp.bowling_average
+              ),
+            bowling_strike_rate:
+              num(
+                fp.historical_bowling_strike_rate ??
+                fp.bowling_strike_rate
+              ),
+            economy_rate:
+              num(
+                fp.historical_bowling_economy ??
+                fp.economy_rate ??
+                fp.economy
+              )
+          };
+        const currentFormatBowling =
+          {
+            bowling_runs:
+              num(
+                fp.current_bowling_runs
+              ) +
+              b.runs,
+            bowling_balls:
+              num(
+                fp.current_bowling_balls
+              ) +
+              b.legal,
+            bowling_wickets:
+              num(
+                fp.current_bowling_wickets
+              ) +
+              b.wickets
+          };
+
+        fp.historical_bowling_runs =
+          historicalFormatBowling.bowling_runs;
+        fp.historical_bowling_balls =
+          historicalFormatBowling.bowling_balls;
+        fp.historical_bowling_wickets =
+          historicalFormatBowling.bowling_wickets;
+        fp.historical_bowling_average =
+          historicalFormatBowling.bowling_average;
+        fp.historical_bowling_strike_rate =
+          historicalFormatBowling.bowling_strike_rate;
+        fp.historical_bowling_economy =
+          historicalFormatBowling.economy_rate;
+        fp.current_bowling_runs =
+          currentFormatBowling.bowling_runs;
+        fp.current_bowling_balls =
+          currentFormatBowling.bowling_balls;
+        fp.current_bowling_wickets =
+          currentFormatBowling.bowling_wickets;
+        fp.bowling_runs =
+          historicalFormatBowling.bowling_runs +
+          currentFormatBowling.bowling_runs;
+        fp.bowling_balls =
+          historicalFormatBowling.bowling_balls +
+          currentFormatBowling.bowling_balls;
         fp.wickets =
-          num(
-            fp.wickets
-          ) +
-          b.wickets;
+          historicalFormatBowling.bowling_wickets +
+          currentFormatBowling.bowling_wickets;
+        setBowlingDerivedStats(
+          fp,
+          currentFormatBowling,
+          historicalFormatBowling
+        );
+        if (!stats.players[name]) {
+          fp.matches =
+            num(fp.matches) +
+            b.matches;
+        }
+        fp.bowling_matches =
+          num(fp.bowling_matches) +
+          b.matches;
+        fp.bowling_innings =
+          num(fp.bowling_innings) +
+          b.innings;
+        fp.best_bowling =
+          betterBowlingFigure(
+            fp.best_bowling,
+            b.bestWickets,
+            b.bestRuns
+          );
       }
 
       for (
@@ -1017,15 +1480,108 @@ export default async function handler(
               name
           );
 
-        if (
-          careerPlayer
-        ) {
+        if (!careerPlayer) {
+          careerPlayer = {
+            name,
+            short_team:
+              f.short_team ||
+              "",
+            matches: 0,
+            innings: 0,
+            not_outs: 0,
+            runs: 0,
+            fours: 0,
+            sixes: 0,
+            hundreds: 0,
+            fifties: 0,
+            fifty_plus: 0,
+            highest: 0,
+            wickets: 0,
+            catches: 0,
+            stumpings: 0,
+            runouts: 0
+          };
+          career.push(careerPlayer);
+        }
+
+        {
+          if (
+            !stats.players[name] &&
+            !stats.bowlers[name]
+          ) {
+            careerPlayer.matches =
+              num(careerPlayer.matches) +
+              1;
+          }
           careerPlayer.catches =
             num(
               careerPlayer.catches
             ) +
             f.catches;
+          careerPlayer.stumpings =
+            num(
+              careerPlayer.stumpings
+            ) +
+            f.stumpings;
+          careerPlayer.runouts =
+            num(
+              careerPlayer.runouts
+            ) +
+            f.runouts;
         }
+
+        let fp =
+          formats.find(
+            p =>
+              p.name ===
+                name &&
+              fmt(
+                p.format
+              ) === format
+          );
+
+        if (!fp) {
+          fp = {
+            name,
+            short_team:
+              f.short_team ||
+              "",
+            format,
+            matches: 0,
+            innings: 0,
+            not_outs: 0,
+            runs: 0,
+            fours: 0,
+            sixes: 0,
+            hundreds: 0,
+            fifties: 0,
+            fifty_plus: 0,
+            high_score: 0,
+            wickets: 0,
+            catches: 0,
+            stumpings: 0,
+            runouts: 0
+          };
+          formats.push(fp);
+        }
+
+        fp.catches =
+          num(fp.catches) +
+          f.catches;
+        if (
+          !stats.players[name] &&
+          !stats.bowlers[name]
+        ) {
+          fp.matches =
+            num(fp.matches) +
+            1;
+        }
+        fp.stumpings =
+          num(fp.stumpings) +
+          f.stumpings;
+        fp.runouts =
+          num(fp.runouts) +
+          f.runouts;
       }
 
       /*

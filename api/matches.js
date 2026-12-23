@@ -144,6 +144,83 @@ function careerFormat(format) {
   return "Test";
 }
 
+function normalizedExtraType(d) {
+  const parts = d?.extras && typeof d.extras === "object" ? d.extras : null;
+  const explicit = st(d?.extra_type || d?.extras_type)
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-");
+  if (explicit) return explicit;
+  if (parts) {
+    if (Number(parts.wides || 0) > 0) return "wide";
+    if (Number(parts.no_balls || parts.noballs || 0) > 0) return "no-ball";
+  }
+  return "";
+}
+
+function isNoBall(d) {
+  return ["no-ball", "noball"].includes(normalizedExtraType(d));
+}
+
+function legalBall(d) {
+  if (typeof d?.legal_delivery === "boolean") return d.legal_delivery;
+  return !["wide", "wides", "no-ball", "noball"].includes(normalizedExtraType(d));
+}
+
+function deliveryExtrasBreakdown(d) {
+  const parts = d?.extras && typeof d.extras === "object" ? d.extras : null;
+  const partsTotal = parts
+    ? Number(parts.byes || 0) +
+      Number(parts.wides || 0) +
+      Number(parts.leg_byes || parts.legbyes || 0) +
+      Number(parts.no_balls || parts.noballs || 0) +
+      Number(parts.penalty || parts.penalty_runs || 0)
+    : 0;
+  const explicit = Number(d?.extra_runs || 0);
+  return Math.max(explicit, partsTotal);
+}
+
+function deliveryTotal(d) {
+  if (d?.total_runs !== undefined) return Number(d.total_runs || 0);
+  return Number(d?.runs_off_bat ?? d?.runs ?? 0) +
+    deliveryExtrasBreakdown(d);
+}
+
+function scoreAfter(d) {
+  const value = d?.score_after;
+  const out = { runs: null, wickets: null };
+  if (typeof value === "number") {
+    if (Number.isFinite(value)) out.runs = value;
+    return out;
+  }
+  if (value && typeof value === "object") {
+    const runs = Number(value.runs ?? value.total_runs);
+    const wickets = Number(value.wickets);
+    if (Number.isFinite(runs)) out.runs = runs;
+    if (Number.isFinite(wickets)) out.wickets = wickets;
+    return out;
+  }
+  const match = st(value).match(/^(\d+)(?:\/(\d+))?/);
+  if (match) {
+    out.runs = Number(match[1]);
+    if (match[2] !== undefined) out.wickets = Number(match[2]);
+  }
+  return out;
+}
+
+function wicketType(d) {
+  return st(d?.wicket_type || d?.dismissal_type || d?.dismissal)
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+}
+
+function wicketAllowedOnFreeHit(d) {
+  return ["runout", "obstructingthefield", "hittheballtwice"].includes(wicketType(d));
+}
+
+function wicketCountsForTeam(d) {
+  return wicketType(d) !== "retiredhurt";
+}
+
 function isMatchFinished(m) {
   if (!m) return false;
 
@@ -204,12 +281,27 @@ function deriveCompletedMatchResult(m) {
   }
 
   const innings = {};
+  const freeHitPending = {};
 
   for (const d of ds) {
     const n = Number(d?.innings || 1);
     if (!innings[n]) innings[n] = { runs: 0, wickets: 0 };
-    innings[n].runs += Number(d?.runs || 0) + Number(d?.extra_runs || 0);
-    innings[n].wickets += Number(d?.wicket || 0);
+    const after = scoreAfter(d);
+    if (after.runs !== null) innings[n].runs = after.runs;
+    else innings[n].runs += deliveryTotal(d);
+    const freeHit = Boolean(freeHitPending[n]);
+    const validWicket =
+      Number(d?.wicket || 0) > 0 &&
+      (!freeHit || wicketAllowedOnFreeHit(d));
+    if (after.wickets !== null) {
+      innings[n].wickets = after.wickets;
+    } else if (validWicket && wicketCountsForTeam(d)) {
+      innings[n].wickets += Number(d?.wicket || 1);
+    }
+    const isLegal = legalBall(d);
+    if (isNoBall(d)) freeHitPending[n] = true;
+    else if (freeHit && !isLegal) freeHitPending[n] = true;
+    else freeHitPending[n] = false;
   }
 
   const nums = Object.keys(innings).map(Number).sort((a, b) => a - b);
@@ -233,26 +325,27 @@ function deriveCompletedMatchResult(m) {
       return { type: "TIE", winner: "", loser: "", text: "Match tied" };
     }
 
-    const winner = firstTotal > secondTotal ? firstBatTeam : secondBatTeam;
-    const loser = winner === firstBatTeam ? secondBatTeam : firstBatTeam;
     const finalInnings = innings[nums[3]];
-    const fourthTarget = firstTotal + 1;
+    const fourthTarget =
+      firstTotal -
+      innings[nums[1]].runs +
+      1;
 
     if (finalInnings.runs >= fourthTarget) {
       const wicketsRemaining = Math.max(0, 10 - finalInnings.wickets);
       return {
         type: "WIN",
-        winner,
-        loser,
-        text: `${winner} won by ${wicketsRemaining} wickets`
+        winner: secondBatTeam,
+        loser: firstBatTeam,
+        text: `${secondBatTeam} won by ${wicketsRemaining} wickets`
       };
     }
 
     return {
       type: "WIN",
-      winner,
-      loser,
-      text: `${winner} won by ${Math.abs(firstTotal - secondTotal)} runs`
+      winner: firstBatTeam,
+      loser: secondBatTeam,
+      text: `${firstBatTeam} won by ${Math.abs(firstTotal - secondTotal)} runs`
     };
   }
 
