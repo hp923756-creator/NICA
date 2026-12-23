@@ -11,6 +11,8 @@ create table if not exists public.tournaments (
   updated_at timestamptz not null default now()
 );
 
+alter table public.tournaments enable row level security;
+
 alter table public.matches
   add column if not exists tournament_id text;
 
