@@ -469,7 +469,7 @@ function getDeliveries(m) {
   return [];
 }
 
-function matchIsCompleted(row) {
+export function matchIsCompleted(row) {
   const m =
     row.match_json || {};
 
@@ -529,7 +529,7 @@ function ensurePlayer(
   return map[name];
 }
 
-function calculateMatchStats(
+export function calculateMatchStats(
   match
 ) {
   const deliveries =

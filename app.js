@@ -16,6 +16,11 @@ let selectedManagedId="";
 let rankingAdminFormat="Test";
 let rankingAdminCategory="batting";
 let editingRankingPlayerId="";
+let tournamentList=[];
+let selectedTournamentId="";
+let tournamentResetMessage="";
+let TOURNAMENT_DATA={tournaments:[],team_stats:[],player_stats:[],rankings:[]};
+let selectedPublicTournamentId="";
 let scoreTab="summary";
 let commentaryFilter="all";
 let scorecardExpandedInnings=new Set([1,2]);
@@ -47,7 +52,7 @@ async function cloudMatches(){
     return CLOUD_MATCHES;
   }catch(e){
     console.warn("Shared match server unavailable:",e);
-    return [];
+    throw e;
   }
 }
 async function adminCloud(method,body,id=""){
@@ -157,7 +162,10 @@ Object.assign(window,{
   setScoreTab,
   setCommentaryFilter,
   toggleInnings,
-  setSeriesFilter
+  setSeriesFilter,
+  setSelectedTournament,
+  resetSelectedTournament,
+  setPublicTournament
 });
 
 function head(title,sub=""){return `<div class="page-head"><div><h1>${esc(title)}</h1>${sub?`<div class="muted">${esc(sub)}</div>`:""}</div></div>`}
@@ -185,6 +193,21 @@ async function loadData(){
    if(Array.isArray(players))MANAGED_PLAYERS=players;
    if(Array.isArray(rankings.rankings))MANAGED_RANKINGS=rankings.rankings;
  }catch(error){console.warn("Managed records unavailable:",error)}
+ try{
+   const response=await fetch("/api/tournaments",{cache:"no-store"});
+   if(response.ok){
+     const result=await response.json();
+     TOURNAMENT_DATA={
+       tournaments:Array.isArray(result.tournaments)?result.tournaments:[],
+       team_stats:Array.isArray(result.team_stats)?result.team_stats:[],
+       player_stats:Array.isArray(result.player_stats)?result.player_stats:[],
+       rankings:Array.isArray(result.rankings)?result.rankings:[]
+     };
+     if(!selectedPublicTournamentId&&TOURNAMENT_DATA.tournaments.length){
+       selectedPublicTournamentId=TOURNAMENT_DATA.tournaments[0].id;
+     }
+   }
+ }catch(error){console.warn("Tournament data unavailable:",error)}
  loadSavedPerformance();
  try{
    const cloud=await cloudMatches();
@@ -1240,7 +1263,14 @@ function setPublicRankingFormat(format){publicRankingFormat=format;publicRanking
 function setPublicRankingCategory(category){publicRankingCategory=category;publicRankings()}
 function publicRankings(){
  const tabs=(items,current,handler)=>`<div class="tabs ranking-tabs">${items.map(([key,label])=>`<button class="btn ${key===current?"":"secondary"}" onclick="${handler}('${key}')">${label}</button>`).join("")}</div>`;
- const rows=MANAGED_RANKINGS.filter(row=>row.format===publicRankingFormat&&row.category===publicRankingCategory)
+ const tournament=TOURNAMENT_DATA.tournaments.find(t=>t.id===selectedPublicTournamentId);
+ const tournamentFormat=tournament?careerFormat(tournament.format):"";
+ const publicFormat=publicRankingFormat==="T20I"?"T20":publicRankingFormat;
+ const tournamentRows=(tournamentFormat===publicFormat?TOURNAMENT_DATA.rankings
+   .filter(row=>row.tournament_id===selectedPublicTournamentId&&row.category===publicRankingCategory)
+   .map(row=>({...row,...row.stats,player:row.player})):[]);
+ const rows=(tournamentRows.length?tournamentRows:MANAGED_RANKINGS
+   .filter(row=>row.format===publicRankingFormat&&row.category===publicRankingCategory))
    .sort((a,b)=>Number(a.position)-Number(b.position));
  const categoryRows=rows.map((entry,index)=>{
    const stats=publicRankingCategory==="batting"
@@ -1250,7 +1280,7 @@ function publicRankings(){
        : `Runs ${fmt(entry.runs)} · Bat Avg ${entry.batting_average} · Bowl Avg ${entry.bowling_average} · ${fmt(entry.wickets)} wkts`;
    return `<tr><td><b>${entry.position||index+1}</b></td><td>${playerLink(entry.player?.name||"")}</td><td>${fmt(entry.rating_points)}</td><td>${fmt(entry.matches||0)}</td><td>${esc(stats)}</td></tr>`;
  });
- const hasRankings=MANAGED_RANKINGS.length>0;
+ const hasRankings=rows.length>0||MANAGED_RANKINGS.length>0;
  const latest=MANAGED_RANKINGS.map(row=>row.updated_at).filter(Boolean).sort().at(-1);
  app.innerHTML=head("Player Rankings",latest?`Latest update: ${new Date(latest).toLocaleDateString()}`:"Format-wise player rankings")+
    tabs([["Test","TEST"],["ODI","ODI"],["T20I","T20I"]],publicRankingFormat,"setPublicRankingFormat")+
@@ -1370,6 +1400,22 @@ function deriveCompletedMatchResult(m){
 
 
 function pointTableData(format){
+  const tournament=TOURNAMENT_DATA.tournaments.find(t=>t.id===selectedPublicTournamentId);
+  const scoped=tournament&&String(tournament.format||"").toUpperCase().includes(format)
+    ?TOURNAMENT_DATA.team_stats.filter(row=>row.tournament_id===tournament.id)
+    :[];
+  if(scoped.length){
+    return scoped.map(row=>({
+      team:row.team_id,
+      played:Number(row.matches||0),
+      wins:Number(row.wins||0),
+      losses:Number(row.losses||0),
+      ties:Number(row.ties||0),
+      nr:Number(row.no_results||0),
+      points:Number(row.points||0),
+      nrr:Number(row.net_run_rate||0)
+    })).sort((a,b)=>b.points-a.points||b.nrr-a.nrr||a.team.localeCompare(b.team));
+  }
   const table=Object.fromEntries(
     ["GCET","GLB","ABES","JSS","KCC"].map(team=>[
       team,{team,played:0,wins:0,losses:0,ties:0,nr:0,points:0}
@@ -1421,6 +1467,8 @@ function pointTableData(format){
 }
 
 function pointTableSection(format){
+  const tournament=TOURNAMENT_DATA.tournaments.find(t=>t.id===selectedPublicTournamentId);
+  const title=tournament?`${format} · ${tournament.name}`:`${format} Points Table 2026`;
   const rows=pointTableData(format).map((x,i)=>`<tr>
     <td><b>${i+1}</b></td>
     <td><b>${esc(x.team)}</b></td>
@@ -1434,20 +1482,27 @@ function pointTableSection(format){
   </tr>`).join("");
 
   return `<div class="section">
-    <h2>${format} Points Table 2026</h2>
+    <h2>${esc(title)}</h2>
     ${table(["Pos","Team","P","W","L","T","NR","Pts","Win %"],rows)}
   </div>`;
 }
 
 
 function pointTable(){
+  const tournamentOptions=TOURNAMENT_DATA.tournaments.map(t=>`<option value="${esc(t.id)}" ${t.id===selectedPublicTournamentId?"selected":""}>${esc(t.name)}${t.season?` · ${esc(t.season)}`:""}</option>`).join("");
   app.innerHTML=head(
-    "Points Table 2026",
+    "Points Table",
     "Only Admin-approved completed matches are included · Win 2 · Tie/No Result 1 · Loss 0"
   )+
+  (tournamentOptions?`<div class="format-picker">Tournament <select class="input" onchange="setPublicTournament(this.value)">${tournamentOptions}</select></div>`:"")+
   pointTableSection("T20")+
   pointTableSection("ODI")+
   pointTableSection("Test");
+}
+
+function setPublicTournament(id){
+  selectedPublicTournamentId=String(id||"");
+  pointTable();
 }
 
 function records(){app.innerHTML=head("Records","Choose an individual record category")+`<div class="grid">${[
@@ -1612,7 +1667,7 @@ function adminPanel(){
   if(sessionStorage.getItem("nict_admin")!=="true")return admin();
   const sections=[
     ["dashboard","Dashboard"],["matches","Match Management"],["players","Player Records Manager"],
-    ["rankings","Ranking Manager"],["statistics","Statistics"],["settings","Settings"]
+    ["rankings","Ranking Manager"],["tournaments","Tournament Reset"],["statistics","Statistics"],["settings","Settings"]
   ];
   app.innerHTML=head("Admin Dashboard","Manage matches, player records and format-wise rankings")+
     `<div class="tabs admin-sections">${sections.map(([key,label])=>`<button class="btn ${adminSection===key?"":"secondary"}" onclick="setAdminSection('${key}')">${label}</button>`).join("")}</div>
@@ -1637,6 +1692,8 @@ function adminPanel(){
     renderPlayerManager();
   }else if(adminSection==="rankings"){
     renderRankingManager();
+  }else if(adminSection==="tournaments"){
+    renderTournamentResetManager();
   }else if(adminSection==="statistics"){
     content.innerHTML=`<div class="card"><h2>Statistics</h2>
       <p class="muted">Approved completed matches are rebuilt from the shared match store. Manual format records remain persisted separately and take precedence over generated values.</p>
@@ -1681,6 +1738,66 @@ function adminApi(path,options={}){
      if(!response.ok)throw new Error(data.error||data.message||"Request failed");
      return data;
    });
+}
+async function renderTournamentResetManager(){
+ const content=document.getElementById("adminContent");
+ if(!content)return;
+ content.innerHTML=`<div class="card empty">Loading tournaments…</div>`;
+ try{
+   const result=await adminApi("/api/tournaments");
+   tournamentList=Array.isArray(result.tournaments)?result.tournaments:[];
+   if(!selectedTournamentId&&tournamentList.length)selectedTournamentId=tournamentList[0].id;
+   renderTournamentResetContent(result);
+ }catch(error){
+   content.innerHTML=`<div class="notice error-notice">${esc(error.message)}<br>Apply tournament_reset_migration.sql and verify Supabase environment variables.</div>`;
+ }
+}
+function selectedTournament(){
+ return tournamentList.find(t=>t.id===selectedTournamentId)||null;
+}
+function renderTournamentResetContent(result={}){
+ const content=document.getElementById("adminContent");
+ if(!content)return;
+ const tournament=selectedTournament();
+ const teamStats=(result.team_stats||[]).filter(row=>row.tournament_id===selectedTournamentId);
+ const playerStats=(result.player_stats||[]).filter(row=>row.tournament_id===selectedTournamentId);
+ content.innerHTML=`<div class="notice ${tournamentResetMessage?"success-notice":""}" id="tournamentResetNotice">${esc(tournamentResetMessage||"Reset only the selected tournament's points table, player statistics and tournament rankings.")}</div>
+ <div class="card tournament-reset">
+  <h2>Tournament Reset</h2>
+  <label>Tournament<select class="input" id="tournamentResetSelect" onchange="setSelectedTournament(this.value)">
+   ${tournamentList.map(t=>`<option value="${esc(t.id)}" ${t.id===selectedTournamentId?"selected":""}>${esc(t.name)}${t.season?` · ${esc(t.season)}`:""}</option>`).join("")}
+  </select></label>
+  ${tournament?`<div class="section">
+   <b>Selected:</b> ${esc(tournament.name)} (${esc(tournament.id)})
+   <div class="muted">${teamStats.length} team records · ${playerStats.length} player-format records</div>
+   <div class="notice error-notice">This resets tournament points, tournament player statistics and tournament rankings. It does not reset player career records or historical matches.</div>
+   <button class="btn danger" onclick="resetSelectedTournament()">Reset selected tournament</button>
+  </div>`:`<div class="empty">No tournaments are available.</div>`}
+ </div>`;
+ tournamentResetMessage="";
+}
+function setSelectedTournament(id){
+ selectedTournamentId=String(id||"");
+ tournamentResetMessage="";
+ renderTournamentResetManager();
+}
+async function resetSelectedTournament(){
+ const tournament=selectedTournament();
+ if(!tournament)return;
+ if(!confirm(`Reset tournament "${tournament.name}"?\n\nThis clears its points table, tournament player statistics and tournament rankings.`))return;
+ if(!confirm(`Second confirmation: permanently reset "${tournament.name}" only?`))return;
+ try{
+   tournamentResetMessage="Resetting tournament…";
+   renderTournamentResetContent();
+   const result=await adminApi("/api/tournaments",{method:"POST",body:JSON.stringify({action:"reset",tournament_id:tournament.id})});
+   if(!result.ok)throw new Error(result.error||"Tournament reset failed");
+   tournamentResetMessage=`${tournament.name} reset successfully.`;
+   await renderTournamentResetManager();
+ }catch(error){
+   tournamentResetMessage=error.message;
+   renderTournamentResetContent();
+   document.getElementById("tournamentResetNotice")?.classList.add("error-notice");
+ }
 }
 async function renderPlayerManager(){
  const content=document.getElementById("adminContent");
@@ -2052,7 +2169,7 @@ function renderAdminMatches(){
           Update Stats of Player
         </button>
 
-        <button class="btn delete-match-btn" onclick="deleteCurrentLiveMatch(${i})">Delete Match</button>
+        <button class="btn delete-match-btn" onclick="deleteCurrentLiveMatch(${i})" ${finished?"disabled":""}>Delete Match</button>
       </div>
     </div>`;
   }).join("");
@@ -2253,11 +2370,15 @@ async function useUploaded(i){
 async function deleteCurrentLiveMatch(i){
   const m=DATA.live_matches?.[i]; if(!m)return;
   if(sessionStorage.getItem("nict_admin")!=="true"){alert("Admin authentication required.");return;}
+  if(isMatchFinished(m)||String(m.status||"").toLowerCase()==="completed"){
+    alert("Completed matches cannot be deleted.");
+    return;
+  }
   const name=`${st(m.team_a)} vs ${st(m.team_b)}`;
   if(!confirm(`Delete this match?\n\n${name}\n\nThis permanently removes its saved scorecard from all devices.`))return;
   try{
     await adminCloud("DELETE",null,m.match_id);
-    DATA.live_matches=await cloudMatches();
+    DATA.live_matches=(DATA.live_matches||[]).filter(x=>String(x.match_id||x.id||"")!==String(m.match_id||m.id||""));
     localStorage.setItem("nict_uploaded_matches",JSON.stringify(DATA.live_matches||[]));
     if(String(localStorage.getItem("nict_active_match_id")||"")===String(m.match_id)){
       localStorage.removeItem("nict_active_match_id"); localStorage.removeItem("nict_active_match");

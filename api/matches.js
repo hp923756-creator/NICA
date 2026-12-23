@@ -588,15 +588,84 @@ export default async function handler(
           });
       }
 
-      await sb(
-        `matches?id=eq.${encodeURIComponent(
-          id
-        )}`,
-        {
-          method:
-            "DELETE"
-        }
-      );
+      let rows =
+        await sb(
+          `matches?select=id,status,match_json&id=eq.${encodeURIComponent(id)}`
+        );
+
+      if (
+        !rows.length
+      ) {
+        rows =
+          await sb(
+            `matches?select=id,status,match_json&match_id=eq.${encodeURIComponent(id)}`
+          );
+      }
+
+      if (
+        !rows.length
+      ) {
+        return res
+          .status(404)
+          .json({
+            error:
+              "Match not found"
+          });
+      }
+
+      const row =
+        rows[0];
+      const match =
+        row.match_json ||
+        {};
+      const status =
+        st(
+          row.status ||
+          match.status ||
+          ""
+        ).toLowerCase();
+
+      if (
+        status === "completed" ||
+        status === "finished" ||
+        status === "result" ||
+        isMatchFinished(match)
+      ) {
+        return res
+          .status(409)
+          .json({
+            error:
+              "Completed matches cannot be deleted"
+          });
+      }
+
+      const deleted =
+        await sb(
+          `matches?id=eq.${encodeURIComponent(
+            row.id
+          )}`,
+          {
+            method:
+              "DELETE",
+            headers:
+              {
+                Prefer:
+                  "return=representation"
+              }
+          }
+        );
+
+      if (
+        !Array.isArray(deleted) ||
+        !deleted.length
+      ) {
+        return res
+          .status(404)
+          .json({
+            error:
+              "Match was not deleted"
+          });
+      }
 
       return res
         .status(200)
