@@ -5,7 +5,7 @@
       "role": "Opening Batsman",
       "batting_style": "Right-hand",
       "bowling_style": "\u2014",
-      "playing_xi": false
+      "playing_xi": true
     },
     {
       "name": "Harsh Pandey",
@@ -33,7 +33,7 @@
       "role": "Middle-order Batsman",
       "batting_style": "Right-hand",
       "bowling_style": "\u2014",
-      "playing_xi": true
+      "playing_xi": false
     },
     {
       "name": "Rahul Mishra",
